@@ -1,24 +1,22 @@
-use std::error::Error;
 use std::fs::File;
 use std::io;
 use std::io::Write;
 
-use clipboard::{ClipboardContext, ClipboardProvider};
+use arboard::Clipboard;
 use rustyline::error::ReadlineError;
-use rustyline::Editor;
+use rustyline::{Behavior, Config, DefaultEditor};
 use termion::event::Key;
 use termion::event::MouseButton::{Left, WheelDown, WheelUp};
 use termion::event::MouseEvent::Press;
-use termion::raw::RawTerminal;
 use termion::screen::{ToAlternateScreen, ToMainScreen};
 
 use crate::flatjson;
 use crate::input::TuiEvent;
 use crate::input::TuiEvent::{KeyEvent, MouseEvent, WinChEvent};
-use crate::jsonstringunescaper::{safe_unescape_json_string, UnescapeError};
+use crate::jsonstringunescaper::{UnescapeError, safe_unescape_json_string};
 use crate::lineprinter::JS_IDENTIFIER;
-use crate::options::{DataFormat, Opt};
-use crate::screenwriter::{MessageSeverity, ScreenWriter};
+use crate::options::Opt;
+use crate::screenwriter::{MessageSeverity, ScreenWriter, TuiOutput};
 use crate::search::{JumpDirection, SearchDirection, SearchState};
 use crate::types::TTYDimensions;
 use crate::viewer::{Action, JsonViewer, Mode};
@@ -31,7 +29,7 @@ pub struct App {
     input_filename: String,
     search_state: SearchState,
     message: Option<(String, MessageSeverity)>,
-    clipboard_context: Result<ClipboardContext, Box<dyn Error>>,
+    clipboard_context: Result<Clipboard, arboard::Error>,
 }
 
 // State to determine how to process the next event input.
@@ -113,21 +111,16 @@ const ENABLE_MOUSE_BUTTON_TRACKING: &str = "\x1b[?1002h";
 impl App {
     pub fn new(
         opt: &Opt,
-        data: String,
-        data_format: DataFormat,
+        flatjson: flatjson::FlatJson,
         input_filename: String,
-        stdout: RawTerminal<Box<dyn Write>>,
+        stdout: TuiOutput,
     ) -> Result<App, String> {
-        let flatjson = match Self::parse_input(data, data_format) {
-            Ok(flatjson) => flatjson,
-            Err(err) => return Err(format!("Unable to parse input: {err:?}")),
-        };
-
         let mut viewer = JsonViewer::new(flatjson, opt.mode);
         viewer.scrolloff_setting = opt.scrolloff;
 
-        let screen_writer =
-            ScreenWriter::init(opt, stdout, Editor::<()>::new(), TTYDimensions::default());
+        let config = Config::builder().behavior(Behavior::PreferTerm).build();
+        let editor = DefaultEditor::with_config(config).map_err(|err| err.to_string())?;
+        let screen_writer = ScreenWriter::init(opt, stdout, editor, TTYDimensions::default());
 
         Ok(App {
             viewer,
@@ -137,15 +130,8 @@ impl App {
             input_filename,
             search_state: SearchState::empty(),
             message: None,
-            clipboard_context: ClipboardProvider::new(),
+            clipboard_context: Clipboard::new(),
         })
-    }
-
-    fn parse_input(data: String, data_format: DataFormat) -> Result<flatjson::FlatJson, String> {
-        match data_format {
-            DataFormat::Json => flatjson::parse_top_level_json(data),
-            DataFormat::Yaml => flatjson::parse_top_level_yaml(data),
-        }
     }
 
     pub fn run(&mut self, input: Box<dyn Iterator<Item = io::Result<TuiEvent>>>) {
@@ -243,11 +229,11 @@ impl App {
 
                     self.input_buffer.clear();
 
-                    if let Some(content_target) = content_target {
-                        if self.print_content(content_target) {
-                            self.input_state = InputState::WaitingForAnyKeyPress;
-                            continue;
-                        }
+                    if let Some(content_target) = content_target
+                        && self.print_content(content_target)
+                    {
+                        self.input_state = InputState::WaitingForAnyKeyPress;
+                        continue;
                     }
 
                     self.input_state = InputState::Default;
@@ -800,7 +786,7 @@ impl App {
         match child {
             Ok(mut child) => {
                 if let Some(ref mut stdin) = child.stdin {
-                    let _ = stdin.write(HELP.as_bytes());
+                    let _ = stdin.write_all(HELP.as_bytes());
                     let _ = stdin.flush();
                 }
                 let _ = child.wait();
@@ -870,14 +856,9 @@ impl App {
                     _ => unreachable!(),
                 };
 
-                match self
-                    .viewer
+                self.viewer
                     .flatjson
-                    .build_path_to_node(path_type, focused_row_index)
-                {
-                    Ok(path) => path,
-                    Err(err) => return Err(err),
-                }
+                    .build_path_to_node(path_type, focused_row_index)?
             }
         };
 
@@ -904,7 +885,7 @@ impl App {
                     ContentTarget::QueryPath => "query path",
                 };
 
-                if let Err(err) = clipboard.set_contents(content) {
+                if let Err(err) = clipboard.set_text(content) {
                     self.set_error_message(format!(
                         "Unable to copy {content_type} to clipboard: {err}"
                     ));

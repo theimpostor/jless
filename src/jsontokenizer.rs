@@ -3,6 +3,7 @@ use logos::Logos;
 // A basic JSON tokenizer
 
 #[derive(Logos, Debug, Copy, Clone, PartialEq)]
+#[logos(skip r"[ \t\r\n]+")]
 pub enum JsonToken {
     // Characters
     #[token("{")]
@@ -25,16 +26,6 @@ pub enum JsonToken {
     False,
     #[regex(r"-?(0|([1-9][0-9]*))(\.[0-9]+)?([eE][-+]?[0-9]+)?")]
     Number,
-    // I get an error when I do [0-9a-fA-F]{4}.
-    #[regex("\"((\\\\([\"\\\\/bfnrt]|u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]))|[^\"\\\\\x00-\x1F])*\"")]
+    #[regex(r#""(\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|[^"\\\x00-\x1F])*""#)]
     String,
-
-    // Whitespace; need separate newline token to handle newline-delimited JSON.
-    #[token("\n")]
-    Newline,
-    #[regex("[ \t\r]+", logos::skip)]
-    Whitespace,
-
-    #[error]
-    Error,
 }

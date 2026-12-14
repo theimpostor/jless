@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::io::Write as _;
 use std::iter::Peekable;
 use std::ops::Range;
 
-use rustyline::Editor;
+use rustyline::DefaultEditor;
+use termion::cursor::HideCursor;
+use termion::input::MouseTerminal;
 use termion::raw::RawTerminal;
+use termion::screen::AlternateScreen;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -20,9 +24,11 @@ use crate::truncatedstrview::{TruncatedStrSlice, TruncatedStrView};
 use crate::types::TTYDimensions;
 use crate::viewer::{JsonViewer, Mode};
 
+pub type TuiOutput = MouseTerminal<HideCursor<AlternateScreen<RawTerminal<std::io::Stdout>>>>;
+
 pub struct ScreenWriter {
-    pub stdout: RawTerminal<Box<dyn std::io::Write>>,
-    pub command_editor: Editor<()>,
+    pub stdout: TuiOutput,
+    pub command_editor: DefaultEditor,
     pub dimensions: TTYDimensions,
     pub terminal: AnsiTerminal,
 
@@ -56,8 +62,8 @@ const SPACE_BETWEEN_PATH_AND_FILENAME: isize = 3;
 impl ScreenWriter {
     pub fn init(
         options: &Opt,
-        stdout: RawTerminal<Box<dyn std::io::Write>>,
-        command_editor: Editor<()>,
+        stdout: TuiOutput,
+        command_editor: DefaultEditor,
         dimensions: TTYDimensions,
     ) -> Self {
         ScreenWriter {

@@ -1,5 +1,5 @@
-use yaml_rust::yaml::{Array, Hash, Yaml};
-use yaml_rust::YamlLoader;
+use yaml_rust2::YamlLoader;
+use yaml_rust2::yaml::{Array, Hash, Yaml};
 
 use crate::flatjson::{ContainerType, Index, OptionIndex, Row, Value};
 
@@ -22,6 +22,10 @@ pub fn parse(yaml: String) -> Result<(Vec<Row>, String, usize), String> {
         Ok(yaml_docs) => yaml_docs,
         Err(err) => return Err(format!("{err}")),
     };
+
+    if docs.is_empty() {
+        return Err("No YAML documents".to_owned());
+    }
 
     let mut prev_sibling = OptionIndex::Nil;
 
@@ -56,7 +60,7 @@ impl YamlParser {
             Yaml::String(s) => self.parse_string(s),
             Yaml::Array(arr) => self.parse_array(arr)?,
             Yaml::Hash(hash) => self.parse_hash(hash)?,
-            // The yaml_rust source says these are not supported yet.
+            // The yaml-rust2 source says these are not supported yet.
             // Aliases are automatically replaced by their anchors, so
             // it's unclear what this would be used for.
             Yaml::Alias(_) => return Err("YAML parser returned Alias value".to_owned()),
@@ -339,7 +343,7 @@ impl YamlParser {
                     self.pretty_printed.push_str(" }");
                 }
             }
-            // The yaml_rust source says these are not supported yet.
+            // The yaml-rust2 source says these are not supported yet.
             // Aliases are automatically replaced by their anchors, so
             // it's unclear what this would be used for.
             Yaml::Alias(_) => return Err("YAML parser returned Alias value".to_owned()),

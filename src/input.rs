@@ -1,9 +1,10 @@
 use signal_hook::consts::SIGWINCH;
 use signal_hook::low_level::pipe;
-use termion::event::{parse_event, Event, Key, MouseEvent};
+use termion::event::{Event, Key, MouseEvent, parse_event};
 
+use std::fs::File;
 use std::io;
-use std::io::{stdin, Read, Stdin};
+use std::io::Read;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 
@@ -13,36 +14,18 @@ const BUFFER_SIZE: usize = 1024;
 
 const ESCAPE: u8 = 0o33;
 
-pub fn remap_dev_tty_to_stdin() {
-    // The readline library we use, rustyline, always gets its input from STDIN.
-    // If jless accepts its input from STDIN, then rustyline can't accept input.
-    // To fix this, we open up /dev/tty, and remap it to STDIN, as suggested in
-    // this StackOverflow post:
-    //
-    // https://stackoverflow.com/questions/29689034/piped-stdin-and-keyboard-same-time-in-c
-    //
-    // rustyline may add its own fix to support reading from /dev/tty:
-    //
-    // https://github.com/kkawakam/rustyline/issues/599
-    unsafe {
-        // freopen(3) docs: https://linux.die.net/man/3/freopen
-        let filename = std::ffi::CString::new("/dev/tty").unwrap();
-        let path = std::ffi::CString::new("r").unwrap();
-        let _ = libc::freopen(filename.as_ptr(), path.as_ptr(), libc_stdhandle::stdin());
-    }
-}
-
-pub fn get_input() -> impl Iterator<Item = io::Result<TuiEvent>> {
-    let (sigwinch_read, sigwinch_write) = UnixStream::pair().unwrap();
+pub fn get_input() -> io::Result<impl Iterator<Item = io::Result<TuiEvent>>> {
+    let (sigwinch_read, sigwinch_write) = UnixStream::pair()?;
     // NOTE: This overrides the SIGWINCH handler registered by rustyline.
     // We should maybe get a reference to the existing signal handler
     // and call it when appropriate, but it seems to only be used to handle
     // line wrapping, and it seems to work fine without it.
-    pipe::register(SIGWINCH, sigwinch_write).unwrap();
-    TuiInput::new(stdin(), sigwinch_read)
+    pipe::register(SIGWINCH, sigwinch_write)?;
+    // Read keys directly from the terminal, even when stdin supplied the data.
+    Ok(TuiInput::new(termion::get_tty()?, sigwinch_read))
 }
 
-fn read_and_retry_on_interrupt(input: &mut Stdin, buf: &mut [u8]) -> io::Result<usize> {
+fn read_and_retry_on_interrupt(input: &mut File, buf: &mut [u8]) -> io::Result<usize> {
     loop {
         match input.read(buf) {
             res @ Ok(_) => {
@@ -59,7 +42,7 @@ fn read_and_retry_on_interrupt(input: &mut Stdin, buf: &mut [u8]) -> io::Result<
 }
 
 struct BufferedInput<const N: usize> {
-    input: Stdin,
+    input: File,
     buffer: [u8; N],
     buffer_size: usize,
     buffer_index: usize,
@@ -67,7 +50,7 @@ struct BufferedInput<const N: usize> {
 }
 
 impl<const N: usize> BufferedInput<N> {
-    fn new(input: Stdin) -> BufferedInput<N> {
+    fn new(input: File) -> BufferedInput<N> {
         BufferedInput {
             input,
             buffer: [0; N],
@@ -157,7 +140,7 @@ struct TuiInput {
 }
 
 impl TuiInput {
-    fn new(input: Stdin, sigwinch_pipe: UnixStream) -> TuiInput {
+    fn new(input: File, sigwinch_pipe: UnixStream) -> TuiInput {
         let sigwinch_fd = sigwinch_pipe.as_raw_fd();
         let stdin_fd = input.as_raw_fd();
 
@@ -182,10 +165,10 @@ impl TuiInput {
     }
 
     fn get_event_from_buffered_input(&mut self) -> Option<io::Result<TuiEvent>> {
-        if !self.buffered_input.has_buffered_data() {
-            if let Some(err) = self.buffered_input.read_more_if_needed() {
-                return Some(Err(err));
-            }
+        if !self.buffered_input.has_buffered_data()
+            && let Some(err) = self.buffered_input.read_more_if_needed()
+        {
+            return Some(Err(err));
         }
 
         if self.buffered_input.take_pure_escape() {

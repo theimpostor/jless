@@ -3,6 +3,7 @@ use std::fmt;
 use std::fmt::Write;
 use std::iter::Peekable;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -87,9 +88,8 @@ const EXPANDED_CONTAINER: &str = "▽ ";
 const INDICATOR_WIDTH: isize = 2;
 const NO_FOCUSED_MATCH: Range<usize> = 0..0;
 
-lazy_static::lazy_static! {
-    pub static ref JS_IDENTIFIER: Regex = Regex::new("^[_$a-zA-Z][_$a-zA-Z0-9]*$").unwrap();
-}
+pub static JS_IDENTIFIER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[_$a-zA-Z][_$a-zA-Z0-9]*$").unwrap());
 
 enum LabelType {
     Key,
@@ -257,7 +257,7 @@ impl<'a, 'b> LinePrinter<'a, 'b> {
 
         match self.mode {
             Mode::Line => {
-                if available_space >= INDICATOR_WIDTH + 1 {
+                if available_space > INDICATOR_WIDTH {
                     if self.focused {
                         write!(self.terminal, "{FOCUSED_LINE}")?;
                     } else {
@@ -1385,7 +1385,7 @@ mod tests {
         line.terminal.clear_output();
 
         line.print_focus_and_container_indicators(3)?;
-        assert_eq!(format!("{FOCUSED_LINE}"), line.terminal.output());
+        assert_eq!(FOCUSED_LINE, line.terminal.output());
         line.terminal.clear_output();
 
         line.print_focus_and_container_indicators(2)?;
@@ -1414,16 +1414,13 @@ mod tests {
         };
 
         line.print_focus_and_container_indicators(100)?;
-        assert_eq!(format!("{EXPANDED_CONTAINER}"), line.terminal.output());
+        assert_eq!(EXPANDED_CONTAINER, line.terminal.output());
         line.terminal.clear_output();
 
         line.focused = true;
 
         line.print_focus_and_container_indicators(100)?;
-        assert_eq!(
-            format!("{FOCUSED_EXPANDED_CONTAINER}"),
-            line.terminal.output()
-        );
+        assert_eq!(FOCUSED_EXPANDED_CONTAINER, line.terminal.output());
         line.terminal.clear_output();
 
         line.row = &line.flatjson[3];

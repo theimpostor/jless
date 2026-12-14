@@ -2,6 +2,8 @@ main
 ====
 
 Improvements:
+- Move to Rust 2024 with a minimum of Rust 1.95. Refresh dependencies and
+  build tooling, including clipboard, terminal, and YAML support.
 - [Issue #143]: `ctrl-z` will now send jless to the background
 - `:w[rite] <file>` and `:w[rite]! <file>` can be used to write the
   current input to a file

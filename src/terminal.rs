@@ -54,7 +54,6 @@ impl Default for Style {
 }
 
 pub trait Terminal: Write {
-    fn clear_screen(&mut self) -> Result;
     fn clear_line(&mut self) -> Result;
 
     fn position_cursor(&mut self, col: u16, row: u16) -> Result;
@@ -69,9 +68,11 @@ pub trait Terminal: Write {
     fn set_bold(&mut self, bold: bool) -> Result;
     fn set_dimmed(&mut self, dimmed: bool) -> Result;
 
+    #[cfg(test)]
     fn output(&self) -> &str;
 
     // Only used for testing.
+    #[cfg(test)]
     fn clear_output(&mut self);
 }
 
@@ -88,11 +89,11 @@ impl AnsiTerminal {
         }
     }
 
-    pub fn flush_contents<W: std::io::Write>(&mut self, out: &mut W) -> std::io::Result<usize> {
-        let bytes = out.write(self.output.as_bytes())?;
+    pub fn flush_contents<W: std::io::Write>(&mut self, out: &mut W) -> std::io::Result<()> {
+        out.write_all(self.output.as_bytes())?;
         out.flush()?;
         self.output.clear();
-        Ok(bytes)
+        Ok(())
     }
 }
 
@@ -103,10 +104,6 @@ impl Write for AnsiTerminal {
 }
 
 impl Terminal for AnsiTerminal {
-    fn clear_screen(&mut self) -> Result {
-        write!(self, "\x1b[2J")
-    }
-
     fn clear_line(&mut self) -> Result {
         write!(self, "\x1b[2K")
     }
@@ -201,10 +198,12 @@ impl Terminal for AnsiTerminal {
         Ok(())
     }
 
+    #[cfg(test)]
     fn output(&self) -> &str {
         &self.output
     }
 
+    #[cfg(test)]
     fn clear_output(&mut self) {
         self.output.clear()
     }
@@ -262,7 +261,6 @@ pub mod test {
 
     #[rustfmt::skip]
     impl Terminal for TextOnlyTerminal {
-        fn clear_screen(&mut self) -> Result { Ok(()) }
         fn clear_line(&mut self) -> Result { Ok(()) }
         fn position_cursor(&mut self, _row: u16, _col: u16) -> Result { Ok(()) }
         fn position_cursor_col(&mut self, _col: u16) -> Result { Ok(()) }
@@ -343,10 +341,6 @@ pub mod test {
     }
 
     impl Terminal for VisibleEscapesTerminal {
-        fn clear_screen(&mut self) -> Result {
-            Ok(())
-        }
-
         fn clear_line(&mut self) -> Result {
             Ok(())
         }

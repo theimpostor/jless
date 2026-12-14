@@ -10,7 +10,7 @@ struct JsonParser<'a> {
     pretty_printed: String,
     max_depth: usize,
 
-    peeked_token: Option<Option<JsonToken>>,
+    current: Option<Result<JsonToken, ()>>,
 }
 
 pub fn parse(json: String) -> Result<(Vec<Row>, String, usize), String> {
@@ -20,67 +20,44 @@ pub fn parse(json: String) -> Result<(Vec<Row>, String, usize), String> {
         rows: vec![],
         pretty_printed: String::new(),
         max_depth: 0,
-        peeked_token: None,
+        current: None,
     };
 
+    parser.advance();
     parser.parse_top_level_json()?;
 
     Ok((parser.rows, parser.pretty_printed, parser.max_depth))
 }
 
-impl<'a> JsonParser<'a> {
-    fn next_token(&mut self) -> Option<JsonToken> {
-        if self.peeked_token.is_some() {
-            self.peeked_token.take().unwrap()
-        } else {
-            self.tokenizer.next()
-        }
-    }
-
+impl JsonParser<'_> {
     fn advance(&mut self) {
-        self.next_token();
+        self.current = self.tokenizer.next();
     }
 
-    fn advance_and_consume_whitespace(&mut self) {
-        self.advance();
-        self.consume_whitespace();
-    }
-
-    fn peek_token_or_eof(&mut self) -> Option<JsonToken> {
-        if self.peeked_token.is_none() {
-            self.peeked_token = Some(self.tokenizer.next());
+    fn peek_token(&self) -> Result<JsonToken, String> {
+        match self.current {
+            Some(Ok(token)) => Ok(token),
+            Some(Err(())) => Err(format!(
+                "Invalid token at byte {}",
+                self.tokenizer.span().start
+            )),
+            None => Err("Unexpected EOF".to_owned()),
         }
-
-        self.peeked_token.unwrap()
     }
 
-    fn peek_token(&mut self) -> Result<JsonToken, String> {
-        self.peek_token_or_eof()
-            .ok_or_else(|| "Unexpected EOF".to_string())
-    }
-
-    fn unexpected_token(&mut self) -> Result<usize, String> {
-        Err(format!("Unexpected token: {:?}", self.peek_token()))
-    }
-
-    fn consume_whitespace(&mut self) {
-        while let Some(JsonToken::Whitespace | JsonToken::Newline) = self.peek_token_or_eof() {
-            self.advance();
-        }
+    fn unexpected_token(&self) -> Result<usize, String> {
+        Err(format!(
+            "Unexpected {:?} at byte {}",
+            self.peek_token()?,
+            self.tokenizer.span().start
+        ))
     }
 
     fn parse_top_level_json(&mut self) -> Result<(), String> {
-        self.consume_whitespace();
         let mut prev_top_level = self.parse_elem()?;
         let mut num_child = 0;
 
-        loop {
-            self.consume_whitespace();
-
-            if self.peek_token_or_eof().is_none() {
-                break;
-            }
-
+        while self.current.is_some() {
             self.pretty_printed.push('\n');
             let next_top_level = self.parse_elem()?;
             num_child += 1;
@@ -96,48 +73,17 @@ impl<'a> JsonParser<'a> {
     }
 
     fn parse_elem(&mut self) -> Result<usize, String> {
-        self.consume_whitespace();
-
         self.max_depth = self.max_depth.max(self.parents.len());
 
-        loop {
-            match self.peek_token()? {
-                JsonToken::OpenCurly => {
-                    return self.parse_object();
-                }
-                JsonToken::OpenSquare => {
-                    return self.parse_array();
-                }
-                JsonToken::Null => {
-                    return self.parse_null();
-                }
-                JsonToken::True => {
-                    return self.parse_bool(true);
-                }
-                JsonToken::False => {
-                    return self.parse_bool(false);
-                }
-                JsonToken::Number => {
-                    return self.parse_number();
-                }
-                JsonToken::String => {
-                    return self.parse_string();
-                }
-
-                JsonToken::Whitespace | JsonToken::Newline => {
-                    panic!("Should have just consumed whitespace");
-                }
-
-                JsonToken::Error => {
-                    return Err("Parse error".to_string());
-                }
-                JsonToken::CloseCurly
-                | JsonToken::CloseSquare
-                | JsonToken::Colon
-                | JsonToken::Comma => {
-                    return Err(format!("Unexpected character: {:?}", self.tokenizer.span()));
-                }
-            }
+        match self.peek_token()? {
+            JsonToken::OpenCurly => self.parse_object(),
+            JsonToken::OpenSquare => self.parse_array(),
+            JsonToken::Null => self.parse_null(),
+            JsonToken::True => self.parse_bool(true),
+            JsonToken::False => self.parse_bool(false),
+            JsonToken::Number => self.parse_number(),
+            JsonToken::String => self.parse_string(),
+            _ => self.unexpected_token(),
         }
     }
 
@@ -154,7 +100,7 @@ impl<'a> JsonParser<'a> {
 
         self.parents.push(array_open_index);
         self.pretty_printed.push('[');
-        self.advance_and_consume_whitespace();
+        self.advance();
 
         let mut prev_sibling = OptionIndex::Nil;
         let mut num_children = 0;
@@ -163,7 +109,7 @@ impl<'a> JsonParser<'a> {
             if num_children != 0 {
                 match self.peek_token()? {
                     // Great, we needed a comma; eat it up.
-                    JsonToken::Comma => self.advance_and_consume_whitespace(),
+                    JsonToken::Comma => self.advance(),
                     // We're going to peek again below and check for ']', so we don't
                     // need to do anything.
                     JsonToken::CloseSquare => {}
@@ -183,7 +129,6 @@ impl<'a> JsonParser<'a> {
             }
 
             let child = self.parse_elem()?;
-            self.consume_whitespace();
 
             if num_children == 0 {
                 match self.rows[array_open_index].value {
@@ -254,7 +199,7 @@ impl<'a> JsonParser<'a> {
 
         self.parents.push(object_open_index);
         self.pretty_printed.push('{');
-        self.advance_and_consume_whitespace();
+        self.advance();
 
         let mut prev_sibling = OptionIndex::Nil;
         let mut num_children = 0;
@@ -263,7 +208,7 @@ impl<'a> JsonParser<'a> {
             if num_children != 0 {
                 match self.peek_token()? {
                     // Great, we needed a comma; eat it up.
-                    JsonToken::Comma => self.advance_and_consume_whitespace(),
+                    JsonToken::Comma => self.advance(),
                     // We're going to peek again below and check for '}', so we don't
                     // need to do anything.
                     JsonToken::CloseCurly => {}
@@ -295,19 +240,18 @@ impl<'a> JsonParser<'a> {
                 let key_range = key_range_start..key_range_start + key_span_len;
 
                 self.pretty_printed.push_str(self.tokenizer.slice());
-                self.advance_and_consume_whitespace();
+                self.advance();
                 key_range
             };
 
             if self.peek_token()? != JsonToken::Colon {
                 return self.unexpected_token();
             }
-            self.advance_and_consume_whitespace();
+            self.advance();
             self.pretty_printed.push_str(": ");
 
             let child = self.parse_elem()?;
             self.rows[child].key_range = Some(key_range);
-            self.consume_whitespace();
 
             if num_children == 0 {
                 match self.rows[object_open_index].value {

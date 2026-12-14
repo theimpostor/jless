@@ -6,7 +6,7 @@ use crate::lineprinter;
 use crate::yamlparser;
 
 #[cfg(feature = "sexp")]
-use crate::jsonstringunescaper::{unsafe_unescape_json_string, UnescapeError};
+use crate::jsonstringunescaper::{UnescapeError, unsafe_unescape_json_string};
 
 pub type Index = usize;
 
@@ -308,7 +308,7 @@ impl FlatJson {
     #[cfg(feature = "sexp")]
     fn sexp_atom_needs_escaping(s: &str) -> bool {
         // See: https://github.com/janestreet/sexplib0/blob/master/src/sexp.ml#L58
-        if s.len() == 0 {
+        if s.is_empty() {
             return true;
         }
 
@@ -702,12 +702,9 @@ impl Value {
 
     fn set_collapsed(&mut self, val: bool) {
         match self {
-            Value::OpenContainer {
-                ref mut collapsed, ..
-            } => *collapsed = val,
-            Value::CloseContainer {
-                ref mut collapsed, ..
-            } => *collapsed = val,
+            Value::OpenContainer { collapsed, .. } | Value::CloseContainer { collapsed, .. } => {
+                *collapsed = val
+            }
             _ => {}
         }
     }
@@ -922,7 +919,7 @@ mod tests {
         movement_name: &'static str,
         fj: &FlatJson,
         start_index: Index,
-        expected_visited_rows: &Vec<usize>,
+        expected_visited_rows: &[usize],
         movement_fn: fn(&FlatJson, Index) -> OptionIndex,
     ) {
         let mut curr_index = start_index;
@@ -958,7 +955,7 @@ mod tests {
         assert_prev_visited_rows(fj, start, &expected);
     }
 
-    fn assert_next_visited_rows(fj: &FlatJson, start_index: Index, expected: &Vec<usize>) {
+    fn assert_next_visited_rows(fj: &FlatJson, start_index: Index, expected: &[usize]) {
         assert_row_iter(
             "next_visible_row",
             fj,
@@ -968,7 +965,7 @@ mod tests {
         );
     }
 
-    fn assert_prev_visited_rows(fj: &FlatJson, start_index: Index, expected: &Vec<usize>) {
+    fn assert_prev_visited_rows(fj: &FlatJson, start_index: Index, expected: &[usize]) {
         assert_row_iter(
             "prev_visible_row",
             fj,
@@ -994,11 +991,11 @@ mod tests {
         assert_prev_visited_items(fj, start, &expected);
     }
 
-    fn assert_next_visited_items(fj: &FlatJson, start_index: Index, expected: &Vec<usize>) {
+    fn assert_next_visited_items(fj: &FlatJson, start_index: Index, expected: &[usize]) {
         assert_row_iter("next_item", fj, start_index, expected, FlatJson::next_item);
     }
 
-    fn assert_prev_visited_items(fj: &FlatJson, start_index: Index, expected: &Vec<usize>) {
+    fn assert_prev_visited_items(fj: &FlatJson, start_index: Index, expected: &[usize]) {
         assert_row_iter("prev_item", fj, start_index, expected, FlatJson::prev_item);
     }
 
