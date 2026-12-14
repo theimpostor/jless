@@ -10,15 +10,14 @@ pub enum DataFormat {
     Yaml,
 }
 
-/// A pager for JSON (or YAML) data
+/// Browse JSON, YAML, and directories in the terminal
 #[derive(Debug, Parser)]
 #[command(name = "jless", version)]
 pub struct Opt {
-    /// Input file. jless will read from stdin if no input file is
-    /// provided, or '-' is specified. If a filename is provided, jless
-    /// will check the extension to determine what the input format is,
-    /// and by default will assume JSON. Can specify input format
-    /// explicitly using --json or --yaml.
+    /// File or directory to view. Read stdin when omitted or set to '-'.
+    /// Files default to JSON unless named .yml or .yaml. In a directory,
+    /// expand subdirectories and .json or .jsonl files with Right or Space.
+    /// Redirecting stdout prints the entire directory as JSON.
     pub input: Option<PathBuf>,
 
     /// Initial viewing mode. In line mode (--mode line), opening
@@ -29,19 +28,13 @@ pub struct Opt {
     #[arg(short, long, value_enum, hide_possible_values = true, default_value_t = Mode::Data)]
     pub mode: Mode,
 
-    // This godforsaken configuration to get both --line-numbers and --no-line-numbers to
-    // work (with --line-numbers as the default) and --relative-line-numbers and
-    // --no-relative-line-numbers to work (with --no-relative-line-numbers as the default)
-    // was taken from here:
-    //
-    // https://jwodder.github.io/kbits/posts/clap-bool-negate/
     /// Don't show line numbers.
     #[arg(short = 'N', long = "no-line-numbers", action = ArgAction::SetFalse)]
     pub show_line_numbers: bool,
 
     /// Show "line" numbers (default). Line numbers are determined by
     /// the line number of a given line if the document were pretty printed.
-    /// These means there are discontinuities when viewing in data mode
+    /// This means there are discontinuities when viewing in data mode
     /// because the lines containing closing brackets and braces aren't displayed.
     #[arg(
         short = 'n',

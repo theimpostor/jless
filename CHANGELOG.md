@@ -2,6 +2,8 @@ main
 ====
 
 Improvements:
+- Browse directories with the existing tree controls. Expand JSON and JSON
+  Lines files in place, or redirect output for a recursive JSON snapshot.
 - Move to Rust 2024 with a minimum of Rust 1.95. Refresh dependencies and
   build tooling, including clipboard, terminal, and YAML support.
 - [Issue #143]: `ctrl-z` will now send jless to the background

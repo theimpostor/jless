@@ -3,6 +3,7 @@ use std::io;
 use std::io::Write;
 
 use arboard::Clipboard;
+use rustix::process::{Signal, kill_current_process_group};
 use rustyline::error::ReadlineError;
 use rustyline::{Behavior, Config, DefaultEditor};
 use termion::event::Key;
@@ -134,8 +135,8 @@ impl App {
         })
     }
 
-    pub fn run(&mut self, input: Box<dyn Iterator<Item = io::Result<TuiEvent>>>) {
-        let dimensions = TTYDimensions::from_size(termion::terminal_size().unwrap());
+    pub fn run(&mut self, input: impl Iterator<Item = io::Result<TuiEvent>>) {
+        let dimensions = TTYDimensions::current();
         self.viewer.dimensions = dimensions.without_status_bar();
         self.screen_writer.dimensions = dimensions;
         self.draw_screen();
@@ -173,9 +174,7 @@ impl App {
                 let _ = write!(self.screen_writer.stdout, "{ToMainScreen}");
                 let _ = write!(self.screen_writer.stdout, "{}", termion::cursor::Show);
                 let _ = self.screen_writer.stdout.flush();
-                unsafe {
-                    libc::kill(0, libc::SIGSTOP);
-                }
+                let _ = kill_current_process_group(Signal::STOP);
                 // Re-enable all the terminal settings.
                 let _ = write!(self.screen_writer.stdout, "{}", termion::cursor::Hide);
                 let _ = write!(self.screen_writer.stdout, "{ToAlternateScreen}");
@@ -207,7 +206,7 @@ impl App {
                 // Put this first so the current input state doesn't get reset
                 // when resizing the window.
                 WinChEvent => {
-                    let dimensions = TTYDimensions::from_size(termion::terminal_size().unwrap());
+                    let dimensions = TTYDimensions::current();
                     self.screen_writer.dimensions = dimensions;
                     Some(Action::ResizeViewerDimensions(
                         dimensions.without_status_bar(),
@@ -540,7 +539,14 @@ impl App {
             };
 
             if let Some(action) = action {
-                self.viewer.perform_action(action);
+                match self.viewer.handle_action(action) {
+                    Ok(true) => {
+                        self.screen_writer.clear_row_cache();
+                        self.search_state.refresh(&self.viewer.flatjson.1);
+                    }
+                    Ok(false) => {}
+                    Err(err) => self.set_error_message(err),
+                }
             }
 
             if jumped_to_search_match {
@@ -714,7 +720,7 @@ impl App {
         jump_direction: JumpDirection,
         jumps: usize,
     ) -> Option<Action> {
-        if !self.search_state.ever_searched {
+        if !self.search_state.ever_searched() {
             self.set_info_message("Type / to search".to_string());
             return None;
         } else if !self.search_state.any_matches() {

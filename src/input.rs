@@ -1,28 +1,31 @@
+use rustix::event::{PollFd, PollFlags, poll};
 use signal_hook::consts::SIGWINCH;
 use signal_hook::low_level::pipe;
 use termion::event::{Event, Key, MouseEvent, parse_event};
 
 use std::fs::File;
 use std::io;
-use std::io::Read;
-use std::os::unix::io::AsRawFd;
+use std::io::{IsTerminal, Read};
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 
-const POLL_INFINITE_TIMEOUT: i32 = -1;
-const SIGWINCH_PIPE_INDEX: usize = 0;
 const BUFFER_SIZE: usize = 1024;
 
 const ESCAPE: u8 = 0o33;
 
 pub fn get_input() -> io::Result<impl Iterator<Item = io::Result<TuiEvent>>> {
     let (sigwinch_read, sigwinch_write) = UnixStream::pair()?;
-    // NOTE: This overrides the SIGWINCH handler registered by rustyline.
-    // We should maybe get a reference to the existing signal handler
-    // and call it when appropriate, but it seems to only be used to handle
-    // line wrapping, and it seems to work fine without it.
     pipe::register(SIGWINCH, sigwinch_write)?;
-    // Read keys directly from the terminal, even when stdin supplied the data.
-    Ok(TuiInput::new(termion::get_tty()?, sigwinch_read))
+    // Keep keyboard input separate from piped data without modifying stdin.
+    let tty = if io::stdin().is_terminal() {
+        File::from(io::stdin().as_fd().try_clone_to_owned()?)
+    } else {
+        termion::get_tty()?
+    };
+    Ok(TuiInput {
+        sigwinch_pipe: sigwinch_read,
+        buffered_input: BufferedInput::new(tty),
+    })
 }
 
 fn read_and_retry_on_interrupt(input: &mut File, buf: &mut [u8]) -> io::Result<usize> {
@@ -134,36 +137,11 @@ impl<const N: usize> Iterator for BufferedInput<N> {
 }
 
 struct TuiInput {
-    poll_fds: [libc::pollfd; 2],
     sigwinch_pipe: UnixStream,
     buffered_input: BufferedInput<BUFFER_SIZE>,
 }
 
 impl TuiInput {
-    fn new(input: File, sigwinch_pipe: UnixStream) -> TuiInput {
-        let sigwinch_fd = sigwinch_pipe.as_raw_fd();
-        let stdin_fd = input.as_raw_fd();
-
-        let poll_fds: [libc::pollfd; 2] = [
-            libc::pollfd {
-                fd: sigwinch_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: stdin_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-
-        TuiInput {
-            poll_fds,
-            sigwinch_pipe,
-            buffered_input: BufferedInput::new(input),
-        }
-    }
-
     fn get_event_from_buffered_input(&mut self) -> Option<io::Result<TuiEvent>> {
         if !self.buffered_input.has_buffered_data()
             && let Some(err) = self.buffered_input.read_more_if_needed()
@@ -196,30 +174,19 @@ impl Iterator for TuiInput {
             return self.get_event_from_buffered_input();
         }
 
-        let poll_res: Option<io::Error>;
-
+        let mut fds = [
+            PollFd::new(&self.sigwinch_pipe, PollFlags::IN),
+            PollFd::new(&self.buffered_input.input, PollFlags::IN),
+        ];
         loop {
-            match unsafe { libc::poll(self.poll_fds.as_mut_ptr(), 2, POLL_INFINITE_TIMEOUT) } {
-                -1 => {
-                    let err = io::Error::last_os_error();
-                    if err.kind() != io::ErrorKind::Interrupted {
-                        poll_res = Some(err);
-                        break;
-                    }
-                    // Try poll again.
-                }
-                _ => {
-                    poll_res = None;
-                    break;
-                }
-            };
+            match poll(&mut fds, None) {
+                Ok(_) => break,
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(err) => return Some(Err(err.into())),
+            }
         }
 
-        if let Some(poll_err) = poll_res {
-            return Some(Err(poll_err));
-        }
-
-        if self.poll_fds[SIGWINCH_PIPE_INDEX].revents & libc::POLLIN != 0 {
+        if fds[0].revents().contains(PollFlags::IN) {
             // Just make this big enough to absorb a bunch of unacknowledged SIGWINCHes.
             let mut buf = [0; 32];
             let _ = self.sigwinch_pipe.read(&mut buf);

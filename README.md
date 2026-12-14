@@ -1,13 +1,39 @@
 ![jless logo and mascot](./logo/text-logo-with-mascot.svg)
 
-[`jless`](https://jless.io) is a command-line JSON viewer. Use it as a
-replacement for whatever combination of `less`, `jq`, `cat` and your
-editor you currently use for viewing JSON files. It is written in Rust
-and can be installed as a single standalone binary.
+This fork of [jless](https://github.com/PaulJuliusMartinez/jless) lets you
+browse a directory and expand JSON and JSON Lines files in the same terminal
+tree. You can also open a JSON or YAML file directly or pipe data into jless.
 
 [![ci](https://github.com/theimpostor/jless/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/theimpostor/jless/actions/workflows/ci.yml)
 
-### Features
+## Browse a directory
+
+```sh
+jless .                # Start in the current directory
+jless --mode line logs # Show JSON punctuation and closing brackets
+```
+
+Use `j` and `k` to move. Press `l`, Right, or Space on a directory or file to
+open it in place. You can also click a row. Press `h` or Left to collapse it
+or go to its parent. Press `q` to quit.
+
+A directory is an object keyed by filename, with subdirectories first.
+A `.json` file expands to its value. Each `.jsonl` or `.ndjson` file expands to
+an array of records in order. Blank lines are skipped and a malformed record
+shows its line number. Unreadable files show an error at their own key.
+Other files and symlinks are listed without opening them.
+
+Only the starting directory is listed at first. jless keeps loaded data in
+memory, even when you collapse a row. Search (`/`), copy (`yy`), and
+`:write` use this snapshot, including labels for unopened entries.
+Use `e` to open the selected row and its siblings, or `E` to load the whole
+subtree of each sibling. To search everything, press `g` then `E` before `/`.
+
+Redirecting output loads the **entire tree**, including hidden entries, and
+prints it as JSON. For example, `jless logs > snapshot.json` writes the
+snapshot outside the input directory. Large trees can use substantial memory.
+
+## Viewer features
 
 - Clean syntax highlighted display of JSON data, omitting quotes around
   object keys, closing object and array delimiters, and trailing commas.
@@ -18,7 +44,7 @@ and can be installed as a single standalone binary.
 - Full regex-based search for finding exactly the data you're looking
   for.
 
-`jless` currently supports macOS and Linux. Windows support is planned.
+This fork supports macOS and Linux.
 
 ## Installation
 

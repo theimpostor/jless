@@ -278,7 +278,7 @@ impl<'a, 'b> LinePrinter<'a, 'b> {
                 self.print_n_spaces(space_available_for_indentation)?;
 
                 if space_available_for_indentation == self.indentation {
-                    if self.row.is_primitive() {
+                    if self.row.is_primitive() && !matches!(self.row.value, Value::Deferred(_)) {
                         if self.focused {
                             write!(self.terminal, "{FOCUSED_LINE}")?;
                         } else {
@@ -304,9 +304,7 @@ impl<'a, 'b> LinePrinter<'a, 'b> {
     }
 
     fn print_container_indicator(&mut self) -> fmt::Result {
-        debug_assert!(self.row.is_opening_of_container());
-
-        let collapsed = self.row.is_collapsed();
+        let collapsed = self.row.is_collapsed() || matches!(self.row.value, Value::Deferred(_));
 
         let indicator = match (self.focused, collapsed) {
             (true, true) => FOCUSED_COLLAPSED_CONTAINER,
@@ -660,6 +658,7 @@ impl<'a, 'b> LinePrinter<'a, 'b> {
             Value::Boolean => terminal::YELLOW,
             Value::Number => terminal::MAGENTA,
             Value::String => terminal::GREEN,
+            Value::Deferred(_) => terminal::LIGHT_BLUE,
             Value::EmptyObject => terminal::WHITE,
             Value::EmptyArray => terminal::WHITE,
             _ => unreachable!(),
@@ -1040,7 +1039,7 @@ impl<'a, 'b> LinePrinter<'a, 'b> {
                 container_type.collapsed_preview()
             }
             Value::CloseContainer { .. } => panic!("CloseContainer cannot be child value."),
-            Value::String => {
+            Value::String | Value::Deferred(_) => {
                 quoted = true;
                 let range = row.range.clone();
                 &self.flatjson.1[range.start + 1..range.end - 1]

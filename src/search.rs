@@ -32,10 +32,10 @@ pub struct SearchState {
 
     pub search_term: String,
 
+    regex: Option<Regex>,
     matches: Vec<Range<usize>>,
 
     immediate_state: ImmediateSearchState,
-    pub ever_searched: bool,
 }
 
 pub enum ImmediateSearchState {
@@ -61,9 +61,9 @@ impl SearchState {
         SearchState {
             direction: SearchDirection::Forward,
             search_term: "".to_owned(),
+            regex: None,
             matches: vec![],
             immediate_state: ImmediateSearchState::NotSearching,
-            ever_searched: false,
         }
     }
 
@@ -129,10 +129,21 @@ impl SearchState {
         Ok(SearchState {
             direction,
             search_term: regex_input.to_owned(),
+            regex: Some(regex),
             matches,
             immediate_state: ImmediateSearchState::NotSearching,
-            ever_searched: true,
         })
+    }
+
+    pub fn ever_searched(&self) -> bool {
+        self.regex.is_some()
+    }
+
+    pub fn refresh(&mut self, haystack: &str) {
+        if let Some(regex) = &self.regex {
+            self.matches = regex.find_iter(haystack).map(|m| m.range()).collect();
+            self.set_matches_visible_if_actively_searching();
+        }
     }
 
     pub fn showing_matches(&self) -> bool {

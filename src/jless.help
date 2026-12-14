@@ -16,6 +16,16 @@
 
   ^z               Suspend jless.
 
+                                [1mDIRECTORIES[0m
+
+       Run jless with a directory path. Use l, Right, Space or a click to
+       open a directory or a JSON file in place. JSON Lines files expand
+       to arrays. Other files and symlinks are listed without opening them.
+
+       Search, copy and :write use the loaded tree. Press g then E to load
+       everything, including hidden entries. Large trees can use substantial
+       memory. Use h or Left to collapse a row or go to its parent.
+
                                     [1mMOVING[0m
 
   j  DownArrow  *  Move focus down one line (or [4mN[0m lines).

@@ -404,7 +404,9 @@ impl FlatJson {
             match &row.value {
                 Value::Null | Value::EmptyObject | Value::EmptyArray => buf.push_str("()"),
                 Value::Boolean | Value::Number => buf.push_str(&self.1[row.range.clone()]),
-                Value::String => self.write_sexp_atom(&mut buf, row.range.clone())?,
+                Value::String | Value::Deferred(_) => {
+                    self.write_sexp_atom(&mut buf, row.range.clone())?
+                }
                 Value::OpenContainer { .. } => buf.push('('),
                 Value::CloseContainer { .. } => buf.push(')'),
             }
@@ -615,6 +617,7 @@ pub enum Value {
     Boolean,
     Number,
     String,
+    Deferred(Box<crate::directory::Entry>),
     EmptyObject,
     EmptyArray,
     OpenContainer {
@@ -644,7 +647,7 @@ impl Value {
     }
 
     pub fn is_string(&self) -> bool {
-        matches!(self, Value::String)
+        matches!(self, Value::String | Value::Deferred(_))
     }
 
     pub fn container_type(&self) -> Option<ContainerType> {

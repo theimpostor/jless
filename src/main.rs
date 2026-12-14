@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io;
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -11,6 +11,7 @@ use termion::raw::IntoRawMode;
 use termion::screen::IntoAlternateScreen;
 
 mod app;
+mod directory;
 mod flatjson;
 mod highlighting;
 mod input;
@@ -41,31 +42,43 @@ fn main() -> ExitCode {
 }
 
 fn run(opt: Opt) -> Result<(), Box<dyn std::error::Error>> {
-    let (input, filename) =
-        get_input_and_filename(&opt).map_err(|err| format!("Unable to get input: {err}"))?;
-    let format = determine_data_format(opt.data_format(), &filename);
+    let interactive = io::stdout().is_terminal();
+    let (data, filename) = if let Some(path) = opt.input.as_deref()
+        && path != Path::new("-")
+        && path.is_dir()
+    {
+        (
+            directory::open(path, !interactive)?,
+            path.display().to_string(),
+        )
+    } else {
+        let (input, filename) =
+            get_input_and_filename(&opt).map_err(|err| format!("Unable to get input: {err}"))?;
+        let format = determine_data_format(opt.data_format(), &filename);
+        if !interactive && format == DataFormat::Yaml {
+            // Preserve the original YAML text when piping to another command.
+            io::stdout().write_all(input.as_bytes())?;
+            return Ok(());
+        }
+        let data = match format {
+            DataFormat::Json => flatjson::parse_top_level_json(input),
+            DataFormat::Yaml => flatjson::parse_top_level_yaml(input),
+        }
+        .map_err(|err| format!("Unable to parse input: {err}"))?;
+        (data, filename)
+    };
 
-    if !io::stdout().is_terminal() && format == DataFormat::Yaml {
-        // Preserve the original YAML text when piping to another command.
-        print!("{input}");
+    if !interactive {
+        io::stdout().write_all(data.pretty_printed().as_bytes())?;
         return Ok(());
     }
 
-    let data = match format {
-        DataFormat::Json => flatjson::parse_top_level_json(input),
-        DataFormat::Yaml => flatjson::parse_top_level_yaml(input),
-    }
-    .map_err(|err| format!("Unable to parse input: {err}"))?;
-
-    if !io::stdout().is_terminal() {
-        print!("{}", data.pretty_printed());
-        return Ok(());
-    }
-
+    // Filenames can contain control characters, including terminal escapes.
+    let filename = filename.escape_debug().to_string();
     let stdout = io::stdout().into_raw_mode()?.into_alternate_screen()?;
     let output = MouseTerminal::from(HideCursor::from(stdout));
     let mut app = App::new(&opt, data, filename, output)?;
-    app.run(Box::new(input::get_input()?));
+    app.run(input::get_input()?);
     Ok(())
 }
 

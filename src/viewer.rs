@@ -1,6 +1,7 @@
 use clap::ValueEnum;
 
-use crate::flatjson::{FlatJson, Index, OptionIndex};
+use crate::directory;
+use crate::flatjson::{FlatJson, Index, OptionIndex, Value};
 use crate::types::TTYDimensions;
 
 #[derive(PartialEq, Eq, Copy, Clone, Debug, ValueEnum)]
@@ -138,7 +139,37 @@ pub enum Action {
 }
 
 impl JsonViewer {
-    pub fn perform_action(&mut self, action: Action) {
+    /// Apply the normal movement first, so mouse clicks and sibling commands
+    /// use the same focus and window rules as JSON containers. Report a change
+    /// to the document so the caller can invalidate cached byte/row offsets.
+    pub fn handle_action(&mut self, action: Action) -> Result<bool, String> {
+        let previous = self.focused_row;
+        self.perform_action(action);
+        let focus = self.focused_row;
+        let recursive = matches!(action, Action::DeepExpandNodeAndSiblings);
+        let range = match action {
+            Action::MoveRight if previous != focus => return Ok(false),
+            Action::MoveRight | Action::ToggleCollapsed | Action::Click(_) => {
+                if !matches!(self.flatjson[focus].value, Value::Deferred(_)) {
+                    return Ok(false);
+                }
+                focus..focus + 1
+            }
+            Action::ExpandNodeAndSiblings | Action::DeepExpandNodeAndSiblings => {
+                self.sibling_range()
+            }
+            _ => return Ok(false),
+        };
+        let screen_index = self.index_of_focused_row_on_screen();
+        if let Some(new_focus) = directory::expand(&mut self.flatjson, focus, range, recursive)? {
+            self.focused_row = new_focus;
+            self.top_row = self.count_n_lines_before(new_focus, screen_index as usize, self.mode);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn perform_action(&mut self, action: Action) {
         // TODO: These two functions should really be refactored into a single function
         // that returns something like:
         // enum WindowTrackingBehavior {
@@ -764,17 +795,16 @@ impl JsonViewer {
         }
     }
 
-    fn set_deep_collapse_state_on_node_and_siblings(&mut self, collapsed: bool) {
-        let (start, end) =
-            if let OptionIndex::Index(parent) = self.flatjson[self.focused_row].parent {
-                (parent + 1, self.flatjson[parent].pair_index().unwrap())
-            } else {
-                // If we don't have parent, that means we're at the top level, so the first
-                // sibling is the very first element.
-                (0, self.flatjson.0.len())
-            };
+    fn sibling_range(&self) -> std::ops::Range<Index> {
+        if let OptionIndex::Index(parent) = self.flatjson[self.focused_row].parent {
+            parent + 1..self.flatjson[parent].pair_index().unwrap()
+        } else {
+            0..self.flatjson.0.len()
+        }
+    }
 
-        for i in start..end {
+    fn set_deep_collapse_state_on_node_and_siblings(&mut self, collapsed: bool) {
+        for i in self.sibling_range() {
             if self.flatjson[i].is_opening_of_container() {
                 if collapsed {
                     self.flatjson.collapse(i);

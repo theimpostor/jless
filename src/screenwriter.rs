@@ -78,6 +78,10 @@ impl ScreenWriter {
         }
     }
 
+    pub fn clear_row_cache(&mut self) {
+        self.truncated_row_value_views.clear();
+    }
+
     pub fn print(
         &mut self,
         viewer: &JsonViewer,
@@ -304,7 +308,7 @@ impl ScreenWriter {
             Value::OpenContainer { .. } | Value::CloseContainer { .. } => None,
             _ => {
                 let range = row.range.clone();
-                if let Value::String = &row.value {
+                if row.is_string() {
                     Some(&viewer.flatjson.1[range.start + 1..range.end - 1])
                 } else {
                     Some(&viewer.flatjson.1[range])
@@ -348,6 +352,11 @@ impl ScreenWriter {
         self.terminal.position_cursor(1, self.dimensions.height)?;
         self.terminal.clear_line()?;
 
+        let buffer_col = self
+            .dimensions
+            .width
+            .saturating_sub(1 + MAX_BUFFER_SIZE as u16)
+            .max(1);
         if let Some((contents, severity)) = message {
             self.terminal.set_style(&terminal::Style {
                 fg: severity.color(),
@@ -363,9 +372,9 @@ impl ScreenWriter {
                 // Print out which match we're on:
                 let match_tracker = format!("[{}/{}]", match_num + 1, search_state.num_matches());
                 self.terminal.position_cursor(
-                    self.dimensions.width
-                        - (1 + MAX_BUFFER_SIZE as u16)
-                        - (3 + match_tracker.len() as u16 + 3),
+                    buffer_col
+                        .saturating_sub(6 + match_tracker.len() as u16)
+                        .max(1),
                     self.dimensions.height,
                 )?;
 
@@ -373,14 +382,21 @@ impl ScreenWriter {
                 write!(self.terminal, " {wrapped_char} {match_tracker}")?;
             }
         } else {
-            write!(self.terminal, ":")?;
+            const OPEN_HINT: &str = "Right or Space to open   e open siblings   E load recursively";
+            if matches!(
+                viewer.flatjson[viewer.focused_row].value,
+                Value::Deferred(_)
+            ) && buffer_col as usize > OPEN_HINT.len()
+            {
+                self.terminal.set_dimmed(true)?;
+                self.terminal.write_str(OPEN_HINT)?;
+            } else {
+                write!(self.terminal, ":")?;
+            }
         }
 
-        self.terminal.position_cursor(
-            // TODO: This can overflow on very skinny screens (2-3 columns).
-            self.dimensions.width - (1 + MAX_BUFFER_SIZE as u16),
-            self.dimensions.height,
-        )?;
+        self.terminal
+            .position_cursor(buffer_col, self.dimensions.height)?;
         self.terminal
             .write_str(std::str::from_utf8(input_buffer).unwrap())?;
 
@@ -559,14 +575,9 @@ impl ScreenWriter {
                 return;
             }
 
-            let mut value_range_start = range.start;
-            if let Value::String = &json_row.value {
-                value_range_start += 1;
-            }
-
             let offset_focused_range = Range {
-                start: focused_search_range.start.saturating_sub(value_range_start),
-                end: focused_search_range.end - value_range_start,
+                start: focused_search_range.start.saturating_sub(range.start),
+                end: focused_search_range.end.min(range.end) - range.start,
             };
 
             tsv = tsv.focus(value_ref, &offset_focused_range);

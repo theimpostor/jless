@@ -9,10 +9,14 @@ pub struct TTYDimensions {
 }
 
 impl TTYDimensions {
-    pub fn from_size(size: (u16, u16)) -> TTYDimensions {
-        TTYDimensions {
-            width: size.0,
-            height: size.1,
+    pub fn current() -> TTYDimensions {
+        // A newly created PTY may report a size of 0x0 until its first resize.
+        match termion::terminal_size() {
+            Ok((width, height)) if width > 0 && height > 0 => TTYDimensions {
+                width,
+                height: height.max(STATUS_BAR_HEIGHT + 1),
+            },
+            _ => TTYDimensions::default(),
         }
     }
 
