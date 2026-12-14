@@ -57,6 +57,22 @@ cargo install --locked --git https://github.com/theimpostor/jless.git
 From a local checkout, use `cargo run --locked -- <path>` to try it or
 `cargo install --locked --path .` to install it.
 
+### Docker
+
+Build from the repository root with Docker BuildKit. The Ubuntu image runs
+as UID and GID 1000 with `/data` as its working directory.
+
+```sh
+docker build -t theimpostor/jless:local .
+docker run --rm -it --mount "type=bind,src=$PWD/examples,dst=/data,readonly" theimpostor/jless:local .
+printf '%s\n' '{"ok":true}' | docker run --rm -i theimpostor/jless:local
+```
+
+Replace `$PWD/examples` with the absolute path you want to browse. Use
+`-it` for the interactive viewer or `-i` alone for piped input and output.
+For private files on Linux, add `--user "$(id -u):$(id -g)"` before the
+image name to match your host account.
+
 ## Website
 
 [jless.io](https://jless.io) is the official website for `jless`. Code
